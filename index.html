@@ -1,1 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Times-Tables Challenge</title>
+  <style>
+    :root{
+      --blue:#1e40af;
+      --red:#dc2626;
+      --yellow:#fef9c3;
+      --yellow-txt:#fef08a;
+      --correct:#dcfce7;
+      --wrong:#fee2e2;
+      --white:#ffffff;
+      --accent:#3b82f6;
+      --cell:45px;
+      --success:#4ade80; /* green */
+    }
+    *{box-sizing:border-box;font-family:Arial,Helvetica,sans-serif;}
+    body{margin:0;background:#f8fafc;display:flex;flex-direction:column;align-items:center;padding:20px;}
+    h1{margin:0 0 16px;text-align:center;color:var(--blue);font-size:1.6rem;}
 
+    table{border-collapse:collapse;margin:auto;table-layout:fixed;}
+    th,td{border:2px solid var(--blue);width:var(--cell);height:var(--cell);padding:0;text-align:center;}
+    th.factor,td.factor{background:var(--red);color:var(--yellow-txt);font-weight:bold;font-size:1rem;}
+    td input{width:100%;height:100%;background:var(--yellow);border:none;text-align:center;font-size:1.2rem;}
+    td.correct input{background:var(--correct);}td.wrong input{background:var(--wrong);}    
+
+    input[type=number]::-webkit-outer-spin-button,
+    input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
+    input[type=number]{-moz-appearance:textfield;}
+
+    .controls{display:flex;gap:0.8rem;margin-top:14px;flex-wrap:wrap;justify-content:center;align-items:center;font-size:0.95rem;}
+    button{padding:8px 16px;border:none;border-radius:8px;cursor:pointer;color:#fff;background:var(--accent);font-size:0.95rem;}
+    #timer{font-weight:bold;color:var(--red);} 
+
+    .overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;visibility:hidden;opacity:0;transition:opacity .3s ease;z-index:10;}
+    .overlay.show{visibility:visible;opacity:1;}
+    .dialog{background:var(--white);padding:24px 32px;border-radius:12px;text-align:center;box-shadow:0 8px 16px rgba(0,0,0,.15);max-width:320px;width:90%;color:var(--blue);}
+    .dialog.success{background:var(--success);color:#fff;}
+    .dialog input, .dialog select{width:80%;padding:8px;border:2px solid var(--blue);border-radius:6px;margin-bottom:14px;font-size:1rem;}
+    .dialog button{width:100%;}
+  </style>
+</head>
+<body>
+  <h1>Times-Tables Challenge</h1>
+
+  <!-- Name overlay -->
+  <div class="overlay show" id="nameOverlay">
+    <div class="dialog">
+      <h2>Welcome!</h2>
+      <p>Enter your name to begin:</p>
+      <input id="studentNameInput" type="text" placeholder="Your name">
+      <p>Select time limit:</p>
+      <select id="timeSelect">
+        <option value="60">1 minute</option>
+        <option value="300">5 minutes</option>
+        <option value="600" selected>10 minutes</option>
+        <option value="0">Unlimited</option>
+      </select>
+      <button id="startBtn">Start</button>
+    </div>
+  </div>
+
+  <!-- End overlay -->
+  <div class="overlay" id="endOverlay">
+    <div class="dialog" id="endDialog">
+      <h2 id="endTitle">Time's Up!</h2>
+      <p id="finalMsg"></p>
+      <button id="restartBtn">Play Again</button>
+    </div>
+  </div>
+
+  <div id="tableWrapper"></div>
+
+  <div class="controls" id="controlPanel" style="visibility:hidden;opacity:0;transition:opacity .3s ease;">
+    <button id="checkBtn">Check</button>
+    <button id="shuffleBtn">Shuffle</button>
+    <div>| Correct: <span id="score">0</span>/<span id="total">0</span> |</div>
+    <div>Time: <span id="timer">10:00</span></div>
+  </div>
+
+<script>
+  const MAX=12;
+  let rows=[],cols=[],secs=600,int=null,player='';
+  let selectedSecs=600; // user-chosen time limit (0 for unlimited)
+  let startTime=0;      // timestamp when a round starts
+
+  const $=q=>document.querySelector(q),$$=q=>document.querySelectorAll(q);
+  const fmt=s=>`${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+  const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
+
+  const wrap=$('#tableWrapper');
+  const totalCells=MAX*MAX;
+
+  function build(){
+    rows=shuffle([...Array(MAX)].map((_,i)=>i+1));
+    cols=shuffle([...Array(MAX)].map((_,i)=>i+1));
+    const t=document.createElement('table');
+    const thead=t.createTHead();
+    const hr=thead.insertRow();
+    hr.insertCell().outerHTML='<th class="factor">×</th>';
+    cols.forEach(c=>hr.insertCell().outerHTML=`<th class="factor">${c}</th>`);
+    const tb=t.createTBody();
+    rows.forEach((r,ri)=>{
+      const tr=tb.insertRow();
+      tr.insertCell().outerHTML=`<td class="factor">${r}</td>`;
+      cols.forEach((c,ci)=>{
+        const td=tr.insertCell();
+        td.innerHTML=`<input type="number" data-r="${ri}" data-c="${ci}">`;
+      });
+    });
+    wrap.innerHTML='';
+    wrap.appendChild(t);
+    $('#total').textContent=totalCells;
+    $('#score').textContent='0';
+  }
+
+  function countCorrect(){
+    let correct=0;
+    $$('#tableWrapper input').forEach(inp=>{
+      if(parseInt(inp.value)===rows[+inp.dataset.r]*cols[+inp.dataset.c]) correct++;});
+    return correct;
+  }
+
+  function markCells(){
+    $$('#tableWrapper input').forEach(inp=>{
+      const td=inp.parentElement;
+      td.classList.remove('correct','wrong');
+      if(parseInt(inp.value)===rows[+inp.dataset.r]*cols[+inp.dataset.c]) td.classList.add('correct');
+      else td.classList.add('wrong');
+    });
+  }
+
+  function check(){
+    markCells();
+    $('#score').textContent=countCorrect();
+    if(countCorrect()===totalCells){finish(true);} 
+  }
+
+  function startTimer(){
+    clearInterval(int);
+    startTime=Date.now();
+    if(selectedSecs===0){ // Unlimited mode – show elapsed time
+      int=setInterval(()=>{
+        const elapsed=Math.floor((Date.now()-startTime)/1000);
+        $('#timer').textContent=fmt(elapsed);
+      },1000);
+    } else {
+      secs=selectedSecs;
+      $('#timer').textContent=fmt(secs);
+      int=setInterval(()=>{
+        secs--;$('#timer').textContent=fmt(secs);
+        if(secs<=0) finish(false);
+      },1000);
+    }
+  }
+
+  function start(){
+    build();
+    const panel=$('#controlPanel');
+    panel.style.visibility='visible';
+    panel.style.opacity='1';
+    startTimer();
+  }
+
+  function finish(perfect){
+    clearInterval(int);
+    $$('#tableWrapper input').forEach(i=>i.disabled=true);
+    const endDialog=$('#endDialog');
+    endDialog.classList.toggle('success',perfect);
+    $('#endTitle').textContent=perfect?'Excellent!':'Time\'s Up!';
+
+    const timeUsedSec = Math.floor((Date.now()-startTime)/1000);
+    const timeStr = fmt(timeUsedSec);
+
+    if(perfect){
+      $('#finalMsg').innerHTML=`<strong>${player}</strong>, you completed the grid in <strong>${timeStr}</strong> with a perfect score of <strong>${totalCells}/${totalCells}</strong>! 🎉`;
+    } else {
+      const correct=$('#score').textContent;
+      $('#finalMsg').innerHTML=`${player}, you answered <strong>${correct}/${totalCells}</strong> correctly.<br>Time taken: <strong>${timeStr}</strong>.`;
+    }
+    $('#endOverlay').classList.add('show');
+  }
+
+  function reset(){
+    wrap.innerHTML='';
+    $('#controlPanel').style.opacity='0';
+    $('#controlPanel').style.visibility='hidden';
+    $('#endOverlay').classList.remove('show');
+    start();
+  }
+
+  $('#startBtn').addEventListener('click',()=>{
+    const n=$('#studentNameInput').value.trim();
+    if(!n){alert('Please enter your name.');return;}
+    player=n;
+    selectedSecs=parseInt($('#timeSelect').value);
+    $('#nameOverlay').classList.remove('show');
+    start();
+  });
+  $('#checkBtn').addEventListener('click',check);
+  $('#shuffleBtn').addEventListener('click',build);
+  $('#restartBtn').addEventListener('click',reset);
+  $('#studentNameInput').focus();
+</script>
+</body>
+</html>
